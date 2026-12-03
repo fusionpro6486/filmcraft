@@ -853,7 +853,9 @@ fn zoom_bar_shows_part_of_the_clip_across_the_lane() {
     let track = d.rect("effectControls.zoomBar.track");
     assert!((d.rect("effectControls.zoomBar")[2] - track[2]).abs() < 0.5, "the whole clip at first");
 
-    // the right handle dragged to the middle of the bar: the lane shows the clip's first half
+    // with the playhead at the clip's start, the right handle dragged to the middle of the bar
+    // zooms about it: the lane shows the clip's first half
+    d.exec("playhead.set", json!({"time": clip.start}));
     let y = track[1] + track[3] / 2.0;
     d.ok("ui.drag", json!({"from": {"x": track[0] + track[2] - 4.0, "y": y}, "to": {"x": track[0] + track[2] / 2.0, "y": y}, "steps": 8}));
     d.frames(2);
@@ -1001,4 +1003,33 @@ fn a_zoomed_lane_follows_the_playhead() {
     d.frames(5);
     assert_eq!(lane_zoom(&mut d), (0.7, 0.95));
     assert!(d.find("effectControls.playhead").is_none());
+}
+
+/// #645: with the playhead on the clip, dragging either handle of the zoom bar zooms about the
+/// playhead, as the zoom shortcuts do: it stays where it is across the lane while the lane zooms in
+/// or out, so zooming in lands on it.
+#[test]
+fn zoom_bar_handles_zoom_about_the_playhead() {
+    let (mut d, clip) = Driver::demo();
+    d.exec("playhead.set", json!({"time": clip.start + clip.duration * 3 / 5}));
+    d.frames(3);
+    let track = d.rect("effectControls.zoomBar.track");
+    let y = track[1] + track[3] / 2.0;
+    let head = |d: &mut Driver| f64::from(center(d.rect("effectControls.playhead")).x);
+    let before = head(&mut d);
+
+    // the right handle dragged in by a quarter of the bar zooms in about the playhead
+    d.ok("ui.drag", json!({"from": {"x": track[0] + track[2] - 4.0, "y": y}, "to": {"x": track[0] + track[2] * 0.75 - 4.0, "y": y}, "steps": 8}));
+    d.frames(3);
+    let (from, to) = lane_zoom(&mut d);
+    assert!(to - from < 0.9 && from > 0.0 && to < 1.0, "both ends moved in: ({from}, {to})");
+    assert!((head(&mut d) - before).abs() <= 2.0, "the playhead stayed put: {before} → {}", head(&mut d));
+
+    // the left handle dragged out again zooms out about it
+    let thumb = d.rect("effectControls.zoomBar");
+    d.ok("ui.drag", json!({"from": {"x": thumb[0] + 4.0, "y": y}, "to": {"x": thumb[0] - track[2] * 0.05 + 4.0, "y": y}, "steps": 8}));
+    d.frames(3);
+    let (out_from, out_to) = lane_zoom(&mut d);
+    assert!(out_to - out_from > to - from, "zoomed out: ({out_from}, {out_to})");
+    assert!((head(&mut d) - before).abs() <= 2.0, "the playhead stayed put");
 }

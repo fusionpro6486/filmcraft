@@ -135,7 +135,7 @@ keyboard focus; then + (or =) and − zoom in and out about the middle of the pa
 scroll a tenth of it, in place of those keys' shortcuts. Screen
 readers see it as a horizontal scroll bar ("Program Monitor time zoom", "Source Monitor time
 zoom") whose value is the part shown. Effect Controls has the same bar under its keyframe area
-(#645); with Effect Controls focused, View ▸ Zoom In and Zoom Out (`=`, `-`) zoom its keyframe lane
+(#645), whose handles and keys zoom about the playhead while it is on the clip; with Effect Controls focused, View ▸ Zoom In and Zoom Out (`=`, `-`) zoom its keyframe lane
 about the playhead instead of the Timeline (#1533). The playhead, markers, In/Out and ticks
 follow the part shown, and clicking or scrubbing the ruler sets a time within it; what lies
 outside it is not drawn. While the monitor plays, a zoomed ruler follows the playhead as the

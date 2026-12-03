@@ -642,6 +642,10 @@ pub(crate) fn min_time_zoom(len: Tick, rate: FrameRate) -> f64 {
 ///
 /// A click focuses the bar, and so can Tab; it then works from the keyboard too. Screen readers
 /// see a horizontal scroll bar called `name` (translated) whose value is the part shown.
+///
+/// With an `anchor` (a fraction of the whole length, such as the playhead's) inside the part
+/// shown, a handle drag and the + and − keys zoom about it, so it stays where it is across the
+/// view; otherwise a handle zooms about the other end and the keys about the middle.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn time_zoom_bar(
     ui: &mut Ui,
@@ -652,8 +656,10 @@ pub(crate) fn time_zoom_bar(
     name: &str,
     zoom: Option<[f64; 2]>,
     min_span: f64,
+    anchor: Option<f64>,
 ) -> Option<Option<[f64; 2]>> {
     let (s, e) = time_zoom_range(zoom);
+    let anchor = anchor.filter(|a| (s..=e).contains(a));
     let span = e - s;
     let w = (span as f32 * bar.width()).clamp(MIN_ZOOM_THUMB_W.min(bar.width()), bar.width());
     let travel = (bar.width() - w).max(0.0);
@@ -714,10 +720,17 @@ pub(crate) fn time_zoom_bar(
                     set = Some((ns, ns + span));
                 }
             }
-            // a handle: zoom, the other end staying where it is
+            // a handle: zoom, the anchor or else the other end staying where it is
             _ => {
                 let dx = resp.drag_delta().x as f64 / bar.width().max(1.0) as f64;
-                set = Some(if mode == 1 { ((s + dx).clamp(0.0, (e - min_span).max(0.0)), e) } else { (s, (e + dx).clamp((s + min_span).min(1.0), 1.0)) });
+                set = Some(match anchor {
+                    Some(a) if span > 0.0 => {
+                        let wanted = if mode == 1 { span - dx } else { span + dx };
+                        zoom_time_range(s, e, wanted / span, a, min_span)
+                    }
+                    _ if mode == 1 => ((s + dx).clamp(0.0, (e - min_span).max(0.0)), e),
+                    _ => (s, (e + dx).clamp((s + min_span).min(1.0), 1.0)),
+                });
             }
         }
     }
@@ -749,9 +762,9 @@ pub(crate) fn time_zoom_bar(
         } else if pressed(egui::Key::ArrowRight) {
             Some(((e0 + step).min(1.0) - (e0 - s0), (e0 + step).min(1.0)))
         } else if pressed(egui::Key::Plus) || pressed(egui::Key::Equals) {
-            Some(zoom_time_range(s0, e0, 0.5, (s0 + e0) / 2.0, min_span))
+            Some(zoom_time_range(s0, e0, 0.5, anchor.unwrap_or((s0 + e0) / 2.0), min_span))
         } else if pressed(egui::Key::Minus) {
-            Some(zoom_time_range(s0, e0, 2.0, (s0 + e0) / 2.0, min_span))
+            Some(zoom_time_range(s0, e0, 2.0, anchor.unwrap_or((s0 + e0) / 2.0), min_span))
         } else {
             None
         };

@@ -569,6 +569,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     // the zoom bar under the keyframe area: the part of the clip the lane shows (#645)
     let zoom_bar = Rect::from_center_size(pos2(lane.center().x, rect.max.y - 13.0), vec2(lane.width(), ZOOM_BAR_H));
     let min_span = crate::widgets::min_time_zoom(it.duration, rate);
+    // its handles and keys zoom about the playhead while it is on the clip, as #645 asks
+    let playhead = (ph >= it.start && ph <= it.end()).then(|| LaneView::fraction_of(&it, ph));
     if let Some(zoom) = crate::widgets::time_zoom_bar(
         ui,
         &mut app.auto,
@@ -578,6 +580,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         tl!("Keyframe time zoom"),
         app.ui.effect_controls_time_zoom,
         min_span,
+        playhead,
     ) {
         app.ui.effect_controls_time_zoom = zoom;
     }
