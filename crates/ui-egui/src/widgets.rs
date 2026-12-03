@@ -613,6 +613,114 @@ pub(crate) fn zoom_thumb_cursor(ui: &Ui, resp: &Response, thumb: Rect, handle_gr
     }
 }
 
+/// The narrowest a time zoom bar's thumb gets, the same as on the Timeline's zoom scroll bar:
+/// room for its two handles and a part between them to grab.
+const MIN_ZOOM_THUMB_W: f32 = 34.0;
+
+/// The fewest frames a zoomed time ruler shows.
+const MIN_ZOOM_FRAMES: i64 = 5;
+
+/// A time zoom range as (start, end) fractions of a clip or sequence, made usable (it can come from
+/// `ui.set`): anything empty, reversed or not a number is the whole length.
+pub(crate) fn time_zoom_range(zoom: Option<[f64; 2]>) -> (f64, f64) {
+    let (s, e) = zoom.map(|[s, e]| (s.clamp(0.0, 1.0), e.clamp(0.0, 1.0))).unwrap_or((0.0, 1.0));
+    if s < e { (s, e) } else { (0.0, 1.0) }
+}
+
+/// The narrowest time zoom range over `len` ticks, as a fraction of it: [`MIN_ZOOM_FRAMES`] frames
+/// at `rate`, or the whole length when that is shorter.
+pub(crate) fn min_time_zoom(len: Tick, rate: FrameRate) -> f64 {
+    if len.0 > 0 { (rate.frame_duration().0.saturating_mul(MIN_ZOOM_FRAMES) as f64 / len.0 as f64).min(1.0) } else { 1.0 }
+}
+
+/// The zoom scroll bar under a time ruler (the monitors'). Its thumb is the part `zoom` of the
+/// whole length that the ruler shows: drag a handle at either end to zoom, the middle to scroll, or
+/// press beside the thumb to bring it there. A thumb filling the bar shows all of it; a handle stops
+/// at `min_span` (see [`min_time_zoom`]). The thumb and the bar are registered for automation as
+/// `auto_id` and `<auto_id>.track`. Returns the range a gesture set this frame, `None` in it for the
+/// whole length.
+pub(crate) fn time_zoom_bar(
+    ui: &mut Ui,
+    auto: &mut crate::automation::Registry,
+    t: &Tokens,
+    bar: Rect,
+    auto_id: &str,
+    zoom: Option<[f64; 2]>,
+    min_span: f64,
+) -> Option<Option<[f64; 2]>> {
+    let (s, e) = time_zoom_range(zoom);
+    let span = e - s;
+    let w = (span as f32 * bar.width()).clamp(MIN_ZOOM_THUMB_W.min(bar.width()), bar.width());
+    let travel = (bar.width() - w).max(0.0);
+    let range = (1.0 - span).max(0.0);
+    let left = bar.min.x + if range > 0.0 { (s / range).clamp(0.0, 1.0) as f32 * travel } else { 0.0 };
+    let per_point = if travel > 0.5 { range / travel as f64 } else { 0.0 };
+    let thumb = Rect::from_min_max(pos2(left, bar.min.y), pos2(left + w, bar.max.y));
+    let p = ui.painter();
+    p.rect_filled(bar, bar.height() / 2.0, t.separator);
+    let hover = ui.rect_contains_pointer(thumb);
+    p.rect_filled(thumb, thumb.height() / 2.0, if hover { t.scroll_thumb_hover } else { t.scroll_thumb });
+    for x in [thumb.min.x + thumb.height() / 2.0, thumb.max.x - thumb.height() / 2.0] {
+        p.circle_filled(pos2(x, thumb.center().y), 4.5, t.panel_bg);
+        p.circle_stroke(pos2(x, thumb.center().y), 4.5, Stroke::new(1.5, t.icon_active));
+    }
+    auto.add(auto_id, thumb, "zoom scroll bar");
+    auto.add(&format!("{auto_id}.track"), bar, "zoom scroll bar track");
+    let resp = ui.interact(bar, egui::Id::unique((auto_id, "zoomBar")), Sense::click_and_drag());
+    // the start that brings the thumb's middle under `x`
+    let jump = |x: f32| ((x - bar.min.x - w / 2.0) as f64 * per_point).clamp(0.0, range);
+    let mut set = None;
+    if resp.clicked()
+        && per_point > 0.0
+        && let Some(ns) = resp.interact_pointer_pos().filter(|pos| !thumb.contains(*pos)).map(|pos| jump(pos.x))
+    {
+        set = Some((ns, ns + span));
+    }
+    // (a drag is known to be one only after the pointer has moved: what was grabbed is what was
+    // under the pointer when the button went down)
+    let drag_id = egui::Id::unique((auto_id, "zoomBar-drag"));
+    if resp.drag_started_by(egui::PointerButton::Primary)
+        && let Some(pos) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
+    {
+        let mut start = s;
+        let part = ZoomThumbPart::at(thumb, pos);
+        if part == ZoomThumbPart::Beside && per_point > 0.0 {
+            start = jump(pos.x);
+            set = Some((start, start + span));
+        }
+        let mode = match part {
+            ZoomThumbPart::Left => 1u8,
+            ZoomThumbPart::Right => 2,
+            ZoomThumbPart::Beside | ZoomThumbPart::Middle => 0,
+        };
+        ui.data_mut(|d| d.insert_temp(drag_id, (pos.x, start, mode)));
+    }
+    if resp.dragged_by(egui::PointerButton::Primary)
+        && let Some((grab, start, mode)) = ui.data(|d| d.get_temp::<(f32, f64, u8)>(drag_id))
+    {
+        match mode {
+            // the thumb's middle: scroll, the thumb staying under the pointer
+            0 => {
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    let ns = (start + (pos.x - grab) as f64 * per_point).clamp(0.0, range);
+                    set = Some((ns, ns + span));
+                }
+            }
+            // a handle: zoom, the other end staying where it is
+            _ => {
+                let dx = resp.drag_delta().x as f64 / bar.width().max(1.0) as f64;
+                set = Some(if mode == 1 { ((s + dx).clamp(0.0, (e - min_span).max(0.0)), e) } else { (s, (e + dx).clamp((s + min_span).min(1.0), 1.0)) });
+            }
+        }
+    }
+    if resp.drag_stopped() {
+        ui.data_mut(|d| d.remove::<(f32, f64, u8)>(drag_id));
+    }
+    let handle_grabbed = ui.data(|d| d.get_temp::<(f32, f64, u8)>(drag_id)).is_some_and(|(_, _, mode)| mode != 0);
+    zoom_thumb_cursor(ui, &resp, thumb, handle_grabbed);
+    set.map(|(s, e)| (s > 0.0 || e < 1.0).then_some([s, e.min(1.0)]))
+}
+
 /// `text` laid out with each digit centred in a cell as wide as the widest digit (tabular figures,
 /// which egui's fonts don't switch on), so a number that changes doesn't move the text after it:
 /// the pieces with their x offsets, and the width of the whole.
