@@ -639,12 +639,17 @@ pub(crate) fn min_time_zoom(len: Tick, rate: FrameRate) -> f64 {
 /// at `min_span` (see [`min_time_zoom`]). The thumb and the bar are registered for automation as
 /// `auto_id` and `<auto_id>.track`. Returns the range a gesture set this frame, `None` in it for the
 /// whole length.
+///
+/// A click focuses the bar, and so can Tab; it then works from the keyboard too. Screen readers
+/// see a horizontal scroll bar called `name` (translated) whose value is the part shown.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn time_zoom_bar(
     ui: &mut Ui,
     auto: &mut crate::automation::Registry,
     t: &Tokens,
     bar: Rect,
     auto_id: &str,
+    name: &str,
     zoom: Option<[f64; 2]>,
     min_span: f64,
 ) -> Option<Option<[f64; 2]>> {
@@ -667,6 +672,9 @@ pub(crate) fn time_zoom_bar(
     auto.add(auto_id, thumb, "zoom scroll bar");
     auto.add(&format!("{auto_id}.track"), bar, "zoom scroll bar track");
     let resp = ui.interact(bar, egui::Id::unique((auto_id, "zoomBar")), Sense::click_and_drag());
+    if resp.clicked() || resp.drag_started() {
+        resp.request_focus();
+    }
     // the start that brings the thumb's middle under `x`
     let jump = |x: f32| ((x - bar.min.x - w / 2.0) as f64 * per_point).clamp(0.0, range);
     let mut set = None;
@@ -718,7 +726,71 @@ pub(crate) fn time_zoom_bar(
     }
     let handle_grabbed = ui.data(|d| d.get_temp::<(f32, f64, u8)>(drag_id)).is_some_and(|(_, _, mode)| mode != 0);
     zoom_thumb_cursor(ui, &resp, thumb, handle_grabbed);
+    // the keyboard, which the app's shortcuts on these keys leave alone while the bar has focus
+    // ([`time_zoom_bar_focused`]): the arrows scroll, + and − zoom
+    let focused = ui.memory(|m| m.has_focus(resp.id));
+    ui.data_mut(|d| {
+        let key = focused_time_zoom_bar_id();
+        if focused {
+            d.insert_temp(key, resp.id);
+        } else if d.get_temp::<egui::Id>(key) == Some(resp.id) {
+            d.remove::<egui::Id>(key);
+        }
+    });
+    if focused {
+        // ← and → scroll the bar, as a slider's change its value, rather than move the focus on
+        ui.memory_mut(|m| m.set_focus_lock_filter(resp.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+        ui.painter().rect_stroke(bar.expand(2.0), bar.height() / 2.0 + 2.0, Stroke::new(1.5, t.focus), StrokeKind::Outside);
+        let pressed = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+        let (s0, e0) = set.unwrap_or((s, e));
+        let step = (e0 - s0) / 10.0;
+        let keyed = if pressed(egui::Key::ArrowLeft) {
+            Some(((s0 - step).max(0.0), (s0 - step).max(0.0) + (e0 - s0)))
+        } else if pressed(egui::Key::ArrowRight) {
+            Some(((e0 + step).min(1.0) - (e0 - s0), (e0 + step).min(1.0)))
+        } else if pressed(egui::Key::Plus) || pressed(egui::Key::Equals) {
+            Some(zoom_about_middle(s0, e0, 0.5, min_span))
+        } else if pressed(egui::Key::Minus) {
+            Some(zoom_about_middle(s0, e0, 2.0, min_span))
+        } else {
+            None
+        };
+        set = keyed.or(set);
+    }
+    let (from, to) = set.unwrap_or((s, e));
+    let percent = |f: f64| (f * 100.0).round();
+    let value = tlf!("Showing {from}% to {to}%", from = percent(from), to = percent(to));
+    if resp.ctx.has_accesskit_node(resp.id) {
+        resp.ctx.accesskit_node_builder(resp.id, |node| {
+            node.set_role(egui::accesskit::Role::ScrollBar);
+            node.set_orientation(egui::accesskit::Orientation::Horizontal);
+            node.set_label(name);
+            node.set_value(value);
+        });
+    }
     set.map(|(s, e)| (s > 0.0 || e < 1.0).then_some([s, e.min(1.0)]))
+}
+
+/// The range `s..e` scaled by `factor` about its middle (below 1 zooms in), never narrower than
+/// `min_span` nor past either end.
+fn zoom_about_middle(s: f64, e: f64, factor: f64, min_span: f64) -> (f64, f64) {
+    let span = ((e - s) * factor).clamp(min_span.min(1.0), 1.0);
+    if span > 1.0 - 1e-9 {
+        return (0.0, 1.0);
+    }
+    let start = ((s + e) / 2.0 - span / 2.0).clamp(0.0, 1.0 - span);
+    (start, start + span)
+}
+
+/// Where the id of the time zoom bar that has the keyboard focus is kept.
+fn focused_time_zoom_bar_id() -> egui::Id {
+    egui::Id::unique("focused-time-zoom-bar")
+}
+
+/// Whether a time zoom bar has the keyboard focus: its ← and →, + and − are its own then, not the
+/// app's shortcuts'.
+pub(crate) fn time_zoom_bar_focused(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<egui::Id>(focused_time_zoom_bar_id())).is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
 }
 
 /// `text` laid out with each digit centred in a cell as wide as the widest digit (tabular figures,

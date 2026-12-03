@@ -130,7 +130,12 @@ from the playhead to translate the marked range.
 Under each monitor's time ruler is a zoom scroll bar like the Timeline's. Its thumb is the part of
 the clip or sequence the ruler shows: drag a handle at either end to zoom in or out, drag the
 middle to scroll, or press beside the thumb to move it there. A thumb filling the bar shows the
-whole duration; the ruler zooms in as far as five frames. The playhead, markers, In/Out and ticks
+whole duration; the ruler zooms in as far as five frames. A click (or Tab) gives the bar the
+keyboard focus; then + (or =) and − zoom in and out about the middle of the part shown, ← and →
+scroll a tenth of it, in place of those keys' shortcuts. Screen
+readers see it as a horizontal scroll bar ("Program Monitor time zoom", "Source Monitor time
+zoom") whose value is the part shown. Effect Controls has the same bar under its keyframe area
+(#645). The playhead, markers, In/Out and ticks
 follow the part shown, and clicking or scrubbing the ruler sets a time within it; what lies
 outside it is not drawn. While the monitor plays, a zoomed ruler follows the playhead as the
 Timeline does (Settings ▸ Timeline ▸ Timeline Playback Auto-Scrolling): it pages when the playhead

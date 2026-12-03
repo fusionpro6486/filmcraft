@@ -191,6 +191,13 @@ fn handle_ui_set(app: &mut FilmcraftApp, ctx: &egui::Context, p: &Value) -> Outc
             Err(e) => return err(format!("`keyframeSelection`: {e}")),
         }
     }
+    // Effect Controls' keyframe lane zoom (`[start, end]` fractions of the clip, or null for all of it)
+    if let Some(v) = p.get("effectControlsTimeZoom") {
+        match serde_json::from_value(v.clone()) {
+            Ok(zoom) => app.ui.effect_controls_time_zoom = zoom,
+            Err(e) => return err(format!("`effectControlsTimeZoom`: {e}")),
+        }
+    }
     if let Some(v) = p.get("safeMargins").and_then(Value::as_bool) {
         app.ui.program.safe_margins = v;
     }

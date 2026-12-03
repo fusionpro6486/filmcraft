@@ -830,7 +830,8 @@ fn time_zoom_bar(app: &mut FilmcraftApp, ui: &mut egui::Ui, bar: Rect, which: Wh
     let prefix = if which == Which::Program { "program" } else { "source" };
     let min_span = crate::widgets::min_time_zoom(Tick(end.0.saturating_sub(origin.0)), rate);
     let zoom = monitor_view::view(app, which).time_zoom;
-    if let Some(zoom) = crate::widgets::time_zoom_bar(ui, &mut app.auto, &t, bar, &format!("{prefix}.zoomBar"), zoom, min_span) {
+    let name = if which == Which::Program { tl!("Program Monitor time zoom") } else { tl!("Source Monitor time zoom") };
+    if let Some(zoom) = crate::widgets::time_zoom_bar(ui, &mut app.auto, &t, bar, &format!("{prefix}.zoomBar"), name, zoom, min_span) {
         monitor_view::view_mut(app, which).time_zoom = zoom;
     }
 }

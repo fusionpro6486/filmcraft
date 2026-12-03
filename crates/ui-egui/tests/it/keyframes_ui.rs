@@ -829,3 +829,109 @@ fn keyframe_menu_clear_deletes_only_the_clicked_keyframe_of_a_selection() {
     assert_eq!((scale.len(), position), (1, 1), "2 of 3 keyframes remain: {scale:?}");
     assert!(!scale.contains(&time), "the right-clicked Scale keyframe is the one deleted");
 }
+
+/// The Effect Controls zoom range as `ui.inspect` reports it: (start, end) fractions of the clip,
+/// (0, 1) for all of it.
+fn lane_zoom(d: &mut Driver) -> (f64, f64) {
+    let z = d.ok("ui.inspect", json!({}))["ui"]["effect_controls_time_zoom"].clone();
+    if z.is_null() { (0.0, 1.0) } else { (z[0].as_f64().unwrap(), z[1].as_f64().unwrap()) }
+}
+
+/// #645: the zoom bar under the keyframe area shows part of the clip across the whole lane. The
+/// keyframes, a ruler click and a keyframe drag follow the part shown, a keyframe outside it is
+/// not drawn, and a newly selected clip starts with all of it in view.
+#[test]
+fn zoom_bar_shows_part_of_the_clip_across_the_lane() {
+    let (mut d, clip) = Driver::demo();
+    let seconds = |f: f64| (clip.start as f64 + f * clip.duration as f64) / filmcraft_time::TICKS_PER_SECOND as f64;
+    let keys = lane_keys(&mut d, &clip, &[("scale", seconds(0.1)), ("scale", seconds(0.3)), ("scale", seconds(0.8))]);
+    let ids: Vec<String> = keys.iter().map(|k| key_id(&d, k)).collect();
+    d.reveal(&ids[0]);
+    let x = |d: &mut Driver, id: &str| f64::from(center(d.rect(id)).x);
+    let whole_gap = x(&mut d, &ids[1]) - x(&mut d, &ids[0]);
+    let lane = d.rect("effectControls.lane");
+    let track = d.rect("effectControls.zoomBar.track");
+    assert!((d.rect("effectControls.zoomBar")[2] - track[2]).abs() < 0.5, "the whole clip at first");
+
+    // the right handle dragged to the middle of the bar: the lane shows the clip's first half
+    let y = track[1] + track[3] / 2.0;
+    d.ok("ui.drag", json!({"from": {"x": track[0] + track[2] - 4.0, "y": y}, "to": {"x": track[0] + track[2] / 2.0, "y": y}, "steps": 8}));
+    d.frames(2);
+    let (from, to) = lane_zoom(&mut d);
+    assert!(from == 0.0 && (to - 0.5).abs() < 0.02, "zoomed to ({from}, {to})");
+    d.shot("keyframes-zoomed");
+    let zoomed_gap = x(&mut d, &ids[1]) - x(&mut d, &ids[0]);
+    assert!(zoomed_gap > whole_gap * 1.5, "keyframes spread out: {whole_gap} → {zoomed_gap} pt");
+    assert!(d.find(&ids[2]).is_none(), "a keyframe past the part shown is not drawn");
+
+    // a click halfway along the ruler is halfway through the part shown
+    let ruler = d.rect("effectControls.ruler");
+    d.ok("ui.click", json!({"x": ruler[0] + ruler[2] / 2.0, "y": ruler[1] + ruler[3] * 0.3}));
+    d.frames(2);
+    let want = clip.start as f64 + clip.duration as f64 * to / 2.0;
+    assert!((d.playhead() as f64 - want).abs() < clip.duration as f64 * 0.01, "playhead {} for {want}", d.playhead());
+
+    // the same drag moves a keyframe less time than it would with the whole clip shown
+    let from_pt = center(d.rect(&ids[0]));
+    d.gesture(from_pt, from_pt + egui::vec2(lane[2] as f32 * 0.1, 0.0), egui::Modifiers::NONE, None);
+    let moved = d.parameter(&clip, "motion", "scale").keyframes[0].time - keys[0].time;
+    let whole_clip_move = clip.duration as f64 * 0.1;
+    assert!(moved > Tick::ZERO && (moved.0 as f64) < whole_clip_move * 0.75, "moved {} ticks, {whole_clip_move} unzoomed", moved.0);
+
+    // another clip starts with all of it in view
+    let seq = d.exec("sequence.inspect", json!({}));
+    let other = seq["video"][0]["items"][1]["clip"].as_u64().unwrap();
+    d.exec("timeline.select", json!({"clips": [other]}));
+    d.frames(3);
+    assert_eq!(lane_zoom(&mut d), (0.0, 1.0));
+    assert!((d.rect("effectControls.zoomBar")[2] - track[2]).abs() < 0.5);
+}
+
+/// #645: the zoom bar works from the keyboard, as its drags do with the pointer. A click focuses
+/// it, and it is in the Tab order; then + and − zoom and the arrows scroll, and the app's own `=`
+/// (the Timeline's Zoom In) doesn't fire. A screen reader finds a horizontal scroll bar with its
+/// own name, whose value follows the part shown.
+#[test]
+fn zoom_bar_works_from_the_keyboard() {
+    let (mut d, _clip) = Driver::demo();
+    let pps = |d: &mut Driver| d.ok("ui.inspect", json!({}))["ui"]["timeline"]["pps"].as_f64().unwrap();
+    // the thumb fills the bar: a click on it focuses the bar and moves nothing
+    d.click("effectControls.zoomBar");
+    let value = |d: &Driver| {
+        let node = d.harness.get_by_label("Keyframe time zoom");
+        let node = node.accesskit_node();
+        assert_eq!(node.role(), egui::accesskit::Role::ScrollBar);
+        assert!(node.is_focused(), "the bar has the keyboard focus");
+        node.value()
+    };
+    let (shown_all, timeline) = (value(&d), pps(&mut d));
+    assert_eq!(lane_zoom(&mut d), (0.0, 1.0));
+    // Tab leaves it and Shift+Tab comes back
+    d.ok("ui.key", json!({"key": "Tab"}));
+    d.frames(3);
+    assert!(!d.harness.get_by_label("Keyframe time zoom").accesskit_node().is_focused(), "Tab moved on");
+    d.ok("ui.key", json!({"key": "Shift+Tab"}));
+    d.frames(3);
+    value(&d);
+
+    d.ok("ui.key", json!({"key": "="}));
+    d.frames(3);
+    let (from, to) = lane_zoom(&mut d);
+    assert!(to - from < 0.75, "= zoomed in: ({from}, {to})");
+    assert_eq!(pps(&mut d), timeline, "the Timeline's Zoom In didn't fire");
+    assert_ne!(value(&d), shown_all, "the value follows the part shown");
+
+    d.ok("ui.key", json!({"key": "ArrowRight"}));
+    d.frames(3);
+    let (right, right_end) = lane_zoom(&mut d);
+    assert!(right > from && (right_end - right - (to - from)).abs() < 1e-9, "→ scrolled: ({right}, {right_end})");
+
+    d.ok("ui.key", json!({"key": "ArrowLeft"}));
+    d.frames(3);
+    assert!(lane_zoom(&mut d).0 < right, "← scrolled back");
+
+    d.ok("ui.key", json!({"key": "-"}));
+    d.frames(3);
+    let (out_from, out_to) = lane_zoom(&mut d);
+    assert!(out_to - out_from > to - from, "− zoomed out: ({out_from}, {out_to})");
+}

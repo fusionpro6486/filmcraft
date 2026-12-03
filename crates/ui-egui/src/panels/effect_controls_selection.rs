@@ -172,6 +172,8 @@ impl Interaction {
         Self { state, points: Vec::new(), drawn: Vec::new(), area, background, cancelled }
     }
 
+    /// A keyframe of `it` drawn at `rect`, on a lane `pixels_per_tick` points per timeline tick at
+    /// its zoom: a click selects it, a drag moves the selection. Returns where to draw it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn key(
         &mut self,
@@ -179,7 +181,7 @@ impl Interaction {
         ui: &egui::Ui,
         key: KeyframeRef,
         it: &TrackItem,
-        lane: Rect,
+        pixels_per_tick: f64,
         rect: Rect,
         response: &Response,
         interp: Interpolation,
@@ -197,7 +199,6 @@ impl Interaction {
             }
         }
         let time = super::timeline_time_of(it, key.time);
-        let pixels_per_tick = f64::from(lane.width().max(1.0)) / it.duration.0.max(1) as f64;
         let drawn = self.area.contains(rect.center()) && ui.clip_rect().contains(rect.center());
         if drawn {
             self.drawn.push(time);
