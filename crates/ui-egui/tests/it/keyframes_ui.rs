@@ -966,3 +966,39 @@ fn zoom_shortcuts_zoom_the_focused_effect_controls() {
     assert!(pps(&mut d) > timeline, "with the Timeline focused, the Timeline zooms");
     assert_eq!(lane_zoom(&mut d), (0.0, 1.0));
 }
+
+/// #645: a zoomed lane follows the playhead. When the playhead moves (from the Timeline, a
+/// shortcut, the control channel) to a part of the clip the lane doesn't show, the lane scrolls to
+/// it, keeping its width, with the playhead near its left edge. A scroll of the lane that leaves a
+/// still playhead out of view stays where it was put.
+#[test]
+fn a_zoomed_lane_follows_the_playhead() {
+    let (mut d, clip) = Driver::demo();
+    let at = |f: f64| clip.start + (f * clip.duration as f64) as i64;
+    d.exec("playhead.set", json!({"time": at(0.1)}));
+    d.ok("ui.set", json!({"effectControlsTimeZoom": [0.0, 0.25]}));
+    d.frames(3);
+    assert!(d.find("effectControls.playhead").is_some(), "the playhead is in view");
+
+    // a jump past the part shown brings the lane to it
+    d.exec("playhead.set", json!({"time": at(0.6)}));
+    d.frames(3);
+    let (from, to) = lane_zoom(&mut d);
+    assert!((to - from - 0.25).abs() < 1e-9, "the same width: ({from}, {to})");
+    assert!(from < 0.6 && 0.6 < from + 0.25 / 2.0, "the playhead near the left edge: ({from}, {to})");
+    let lane = d.rect("effectControls.lane");
+    let head = center(d.rect("effectControls.playhead")).x as f64;
+    assert!(head > lane[0] && head < lane[0] + lane[2] / 2.0, "drawn in the left half: {head} on {lane:?}");
+
+    // and a jump back before it too
+    d.exec("playhead.set", json!({"time": at(0.2)}));
+    d.frames(3);
+    let (back, back_end) = lane_zoom(&mut d);
+    assert!(back <= 0.2 && 0.2 <= back_end, "back to the playhead: ({back}, {back_end})");
+
+    // scrolled away from a playhead that doesn't move, the lane stays put
+    d.ok("ui.set", json!({"effectControlsTimeZoom": [0.7, 0.95]}));
+    d.frames(5);
+    assert_eq!(lane_zoom(&mut d), (0.7, 0.95));
+    assert!(d.find("effectControls.playhead").is_none());
+}

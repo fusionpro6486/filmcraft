@@ -158,6 +158,31 @@ fn keyframe_disabled(it: &TrackItem, k: &KeyframeRef, ph: Tick) -> bool {
     k.mask.is_none() && it.effects.get(k.effect).is_some_and(|e| ignored_by_uniform_scale(it, e, &k.param, effect_time_now(it, ph)))
 }
 
+/// The zoom range `zoom` (fractions of the clip) once the playhead has moved to clip fraction `f`.
+/// A playhead outside the part shown brings it there, near the lane's left edge. While playing
+/// (`playing`: Settings ▸ Timeline ▸ Timeline Playback Auto-Scrolling), page scrolling also turns
+/// the page as the playhead nears the right edge, smooth scrolling keeps it in the middle once it
+/// gets there, and no scrolling leaves the range alone. The range keeps its width.
+fn follow_playhead(zoom: Option<[f64; 2]>, f: f64, playing: Option<&str>) -> Option<[f64; 2]> {
+    let zoom @ Some(_) = zoom else { return None };
+    let (s, e) = crate::widgets::time_zoom_range(zoom);
+    let span = e - s;
+    let across = (f - s) / span;
+    let start = match playing {
+        Some("noScroll") => None,
+        Some("smoothScroll") => (!(0.0..=0.5).contains(&across)).then_some(f - span * 0.5),
+        Some(_) => (!(0.0..=0.95).contains(&across)).then_some(f - span * 0.05),
+        None => (!(0.0..=1.0).contains(&across)).then_some(f - span * 0.05),
+    };
+    match start {
+        Some(start) if f.is_finite() => {
+            let start = start.clamp(0.0, 1.0 - span);
+            Some([start, start + span])
+        }
+        _ => zoom,
+    }
+}
+
 /// View ▸ Zoom In or Zoom Out (`=`, `-`) with Effect Controls focused zooms its keyframe lane by
 /// `factor` (above 1 zooms in), about the playhead while it is in view (#1533). False when the panel
 /// is not focused or shows no clip: the Timeline zooms then.
@@ -331,6 +356,16 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     if ui.data(|d| d.get_temp::<u64>(shown_clip)) != Some(clip.0) {
         ui.data_mut(|d| d.insert_temp(shown_clip, clip.0));
         app.ui.effect_controls_time_zoom = None;
+    }
+    // a playhead that moves to a part of the clip the zoomed lane doesn't show brings the lane to it,
+    // as a monitor's zoomed ruler follows its playhead; a scroll that leaves the playhead behind stays
+    let last_playhead = egui::Id::unique("ec-zoom-playhead");
+    if ui.data(|d| d.get_temp::<i64>(last_playhead)) != Some(ph.0) {
+        ui.data_mut(|d| d.insert_temp(last_playhead, ph.0));
+        if ph >= it.start && ph <= it.end() {
+            let playing = app.playback.playing.then_some(app.session.prefs.timeline.auto_scroll.as_str());
+            app.ui.effect_controls_time_zoom = follow_playhead(app.ui.effect_controls_time_zoom, LaneView::fraction_of(&it, ph), playing);
+        }
     }
     let view = LaneView::new(lane, app.ui.effect_controls_time_zoom);
     let ruler = Rect::from_min_max(lane.min, pos2(lane.max.x, lane.min.y + RULER_H));
