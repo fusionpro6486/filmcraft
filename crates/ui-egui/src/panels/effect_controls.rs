@@ -158,6 +158,22 @@ fn keyframe_disabled(it: &TrackItem, k: &KeyframeRef, ph: Tick) -> bool {
     k.mask.is_none() && it.effects.get(k.effect).is_some_and(|e| ignored_by_uniform_scale(it, e, &k.param, effect_time_now(it, ph)))
 }
 
+/// View ▸ Zoom In or Zoom Out (`=`, `-`) with Effect Controls focused zooms its keyframe lane by
+/// `factor` (above 1 zooms in), about the playhead while it is in view (#1533). False when the panel
+/// is not focused or shows no clip: the Timeline zooms then.
+pub(crate) fn zoom_keyframe_lane(app: &mut FilmcraftApp, factor: f64) -> bool {
+    if app.ui.focused != crate::dock::PanelKind::EffectControls || !(factor.is_finite() && factor > 0.0) {
+        return false;
+    }
+    let Some((_, it, _)) = selected_clips(app).into_iter().next() else { return false };
+    let rate = app.session.sequence_rate();
+    let (s, e) = crate::widgets::time_zoom_range(app.ui.effect_controls_time_zoom);
+    let playhead = LaneView::fraction_of(&it, app.session.playhead());
+    let (s, e) = crate::widgets::zoom_time_range(s, e, 1.0 / factor, playhead, crate::widgets::min_time_zoom(it.duration, rate));
+    app.ui.effect_controls_time_zoom = (s > 0.0 || e < 1.0).then_some([s, e]);
+    true
+}
+
 /// Edit ▸ Select All (⌘A) with Effect Controls focused selects every keyframe the panel shows
 /// instead of the Timeline's clips (#1241). False when the panel is not focused or shows none.
 pub(crate) fn select_all_keyframes(app: &mut FilmcraftApp) -> bool {

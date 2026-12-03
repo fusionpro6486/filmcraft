@@ -935,3 +935,34 @@ fn zoom_bar_works_from_the_keyboard() {
     let (out_from, out_to) = lane_zoom(&mut d);
     assert!(out_to - out_from > to - from, "− zoomed out: ({out_from}, {out_to})");
 }
+
+/// #1533: with Effect Controls focused, Zoom In and Zoom Out (`=`, `-`) zoom its keyframe lane
+/// about the playhead, not the Timeline; with the Timeline focused they zoom the Timeline again.
+#[test]
+fn zoom_shortcuts_zoom_the_focused_effect_controls() {
+    let (mut d, clip) = Driver::demo();
+    let pps = |d: &mut Driver| d.ok("ui.inspect", json!({}))["ui"]["timeline"]["pps"].as_f64().unwrap();
+    d.exec("playhead.set", json!({"time": clip.start + clip.duration / 4}));
+    d.ok("ui.set", json!({"focused": "EffectControls"}));
+    d.frames(3);
+    let (timeline, head) = (pps(&mut d), center(d.rect("effectControls.playhead")).x);
+
+    d.ok("ui.key", json!({"key": "="}));
+    d.frames(3);
+    let (from, to) = lane_zoom(&mut d);
+    assert!(to - from < 1.0, "the lane zoomed in: ({from}, {to})");
+    assert_eq!(pps(&mut d), timeline, "the Timeline didn't zoom");
+    let moved = center(d.rect("effectControls.playhead")).x - head;
+    assert!(moved.abs() <= 2.0, "zoomed about the playhead, which moved {moved} pt");
+
+    d.ok("ui.key", json!({"key": "-"}));
+    d.frames(3);
+    assert_eq!(lane_zoom(&mut d), (0.0, 1.0), "zoomed back out to the whole clip");
+
+    d.ok("ui.set", json!({"focused": "Timeline"}));
+    d.frames(3);
+    d.ok("ui.key", json!({"key": "="}));
+    d.frames(3);
+    assert!(pps(&mut d) > timeline, "with the Timeline focused, the Timeline zooms");
+    assert_eq!(lane_zoom(&mut d), (0.0, 1.0));
+}

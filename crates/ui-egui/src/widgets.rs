@@ -749,9 +749,9 @@ pub(crate) fn time_zoom_bar(
         } else if pressed(egui::Key::ArrowRight) {
             Some(((e0 + step).min(1.0) - (e0 - s0), (e0 + step).min(1.0)))
         } else if pressed(egui::Key::Plus) || pressed(egui::Key::Equals) {
-            Some(zoom_about_middle(s0, e0, 0.5, min_span))
+            Some(zoom_time_range(s0, e0, 0.5, (s0 + e0) / 2.0, min_span))
         } else if pressed(egui::Key::Minus) {
-            Some(zoom_about_middle(s0, e0, 2.0, min_span))
+            Some(zoom_time_range(s0, e0, 2.0, (s0 + e0) / 2.0, min_span))
         } else {
             None
         };
@@ -771,14 +771,17 @@ pub(crate) fn time_zoom_bar(
     set.map(|(s, e)| (s > 0.0 || e < 1.0).then_some([s, e.min(1.0)]))
 }
 
-/// The range `s..e` scaled by `factor` about its middle (below 1 zooms in), never narrower than
-/// `min_span` nor past either end.
-fn zoom_about_middle(s: f64, e: f64, factor: f64, min_span: f64) -> (f64, f64) {
+/// The time zoom range `s..e` scaled by `factor` (below 1 zooms in), the fraction `anchor` staying
+/// where it is across the range (one outside it is taken as the range's middle), never narrower
+/// than `min_span` nor past either end.
+pub(crate) fn zoom_time_range(s: f64, e: f64, factor: f64, anchor: f64, min_span: f64) -> (f64, f64) {
     let span = ((e - s) * factor).clamp(min_span.min(1.0), 1.0);
     if span > 1.0 - 1e-9 {
         return (0.0, 1.0);
     }
-    let start = ((s + e) / 2.0 - span / 2.0).clamp(0.0, 1.0 - span);
+    let anchor = if (s..=e).contains(&anchor) { anchor } else { (s + e) / 2.0 };
+    let across = if e > s { (anchor - s) / (e - s) } else { 0.5 };
+    let start = (anchor - across * span).clamp(0.0, 1.0 - span);
     (start, start + span)
 }
 
